@@ -1,0 +1,39 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+require "open3"
+require "shellwords"
+require "yaml"
+
+abort "Usage: bin/deploy-lab [--build-only]" unless ARGV.empty? || ARGV == ["--build-only"]
+Dir.chdir(File.expand_path("..", __dir__))
+
+branch, branch_status = Open3.capture2("git", "branch", "--show-current")
+abort "Switch to deploy/rails-agent-lab before deploying" unless branch_status.success? && branch.strip == "deploy/rails-agent-lab"
+abort "Commit tracked changes before deploying" unless system("git", "diff", "--quiet", "HEAD", "--")
+
+revision, revision_status = Open3.capture2("git", "rev-parse", "--verify", "HEAD")
+revision = revision.strip
+abort "Could not determine the deployment revision" unless revision_status.success? && revision.match?(/\A[0-9a-f]{40}\z/)
+
+lab_dir = File.expand_path(ENV.fetch("LEWSNETTER_LAB_CONFIG_DIR", "~/.config/lewsnetter-lab"))
+lab = YAML.safe_load_file(File.join(lab_dir, "host.yml"))
+remote_build = <<~BASH
+  set -euo pipefail
+  umask 077
+  build_dir=$(mktemp -d /var/tmp/lewsnetter-lab-build.XXXXXXXX)
+  trap 'rm -rf "$build_dir"' EXIT
+  tar -xf - -C "$build_dir"
+  docker build --platform linux/amd64 \\
+    --label "org.opencontainers.image.revision=$1" \\
+    --label org.opencontainers.image.source=https://github.com/yorzi/lewsnetter \\
+    --tag "localhost:5555/lewsnetter-lab:$1" "$build_dir"
+BASH
+archive = ["git", "archive", "--format=tar", revision]
+ssh = ["ssh", "-p", Integer(lab.fetch("port")).to_s, "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
+  "-o", "ConnectTimeout=8", "root@#{lab.fetch("host")}", ["bash", "-c", remote_build, "lewsnetter-lab-build", revision].shelljoin]
+
+abort "Image build failed" unless Open3.pipeline(archive, ssh).all?(&:success?)
+exit if ARGV == ["--build-only"]
+
+exec("bundle", "exec", "kamal", "app", "boot", "-c", "config/deploy.lab.yml", "--version", revision)

@@ -1,0 +1,69 @@
+<%
+  require "json"
+  require "yaml"
+  lab_dir = File.expand_path(ENV.fetch("LEWSNETTER_LAB_CONFIG_DIR", "~/.config/lewsnetter-lab"))
+  lab = YAML.safe_load_file(File.join(lab_dir, "host.yml"))
+  host = lab.fetch("host")
+  domain = lab.fetch("domain")
+  email = lab.fetch("operator_email")
+%>
+service: lewsnetter-lab
+image: lewsnetter-lab
+secrets_path: <%= File.join(lab_dir, "kamal.env").to_json %>
+deploy_timeout: 150
+
+servers:
+  web:
+    hosts:
+      - <%= host.to_json %>
+  worker:
+    hosts:
+      - <%= host.to_json %>
+    cmd: bundle exec rake solid_queue:start
+    env:
+      clear:
+        RAILS_MAX_THREADS: "5"
+
+ssh:
+  port: <%= Integer(lab.fetch("port")) %>
+
+boot:
+  parallel_roles: false
+
+proxy:
+  host: <%= domain.to_json %>
+  ssl: true
+  forward_headers: true
+  app_port: 3000
+  healthcheck:
+    path: /up
+    interval: 5
+
+# bin/deploy-lab builds and tags the image directly on the VPS.
+registry:
+  server: localhost:5555
+
+env:
+  clear:
+    BASE_URL: <%= "https://#{domain}".to_json %>
+    LEWSNETTER_LEGAL_EMAIL: <%= email.to_json %>
+    LEWSNETTER_ABUSE_EMAIL: <%= email.to_json %>
+    DEVELOPER_EMAILS: <%= email.to_json %>
+    LEWSNETTER_PUBLIC_SIGNUPS: "false"
+    LEWSNETTER_LAB_OPERATOR_ID: <%= Integer(lab.fetch("operator_id")).to_s.to_json %>
+    LEWSNETTER_LAB_OPERATOR_EMAIL: <%= email.to_json %>
+    RAILS_LOG_TO_STDOUT: "true"
+    RAILS_SERVE_STATIC_FILES: "true"
+    WEB_CONCURRENCY: "1"
+    RAILS_MAX_THREADS: "3"
+    HIDE_THINGS: "true"
+    HIDE_EXAMPLES: "true"
+  secret:
+    - RAILS_MASTER_KEY
+
+volumes:
+  - lewsnetter_lab_storage:/rails/storage
+  - /opt/lewsnetter-lab/production.yml.enc:/rails/config/credentials/production.yml.enc:ro
+
+builder:
+  arch: amd64
