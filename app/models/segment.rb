@@ -48,6 +48,9 @@ class Segment < ApplicationRecord
   belongs_to :team
 
   has_many :campaigns, dependent: :restrict_with_error
+  has_many :triggered_sequences, -> { segment_triggered }, class_name: "Sequence",
+    foreign_key: :trigger_segment_id, inverse_of: :trigger_segment, dependent: :restrict_with_error
+  has_many :goal_sequences, class_name: "Sequence", foreign_key: :goal_segment_id, inverse_of: :goal_segment, dependent: :nullify
 
   validates :name, presence: true
   # 🚅 add belongs_to associations above.
