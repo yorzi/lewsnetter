@@ -217,7 +217,7 @@ class Webhooks::Ses::SnsController < ApplicationController
       # address even if the subscriber lookup fails (e.g. address is in the
       # audience via an inline import but the Subscriber row was already
       # purged). Idempotent — re-fires of the same SNS event are a no-op.
-      Suppression.suppress(team: team, email: email, reason: "hard_bounce", source: bounce_subtype)
+      suppress_recipient(team, email, "hard_bounce", bounce_subtype)
 
       subscribers_for(team, recipient["emailAddress"], message_id).each do |subscriber|
         bounced_at = (replay && subscriber.bounced_at) || Time.current
@@ -298,7 +298,7 @@ class Webhooks::Ses::SnsController < ApplicationController
       # Complaints are a stronger signal than bounces — the recipient
       # actively flagged us. Add to the suppression list unconditionally so
       # no future campaign can re-add this address. Idempotent on re-fires.
-      Suppression.suppress(team: team, email: email, reason: "complaint", source: feedback_type)
+      suppress_recipient(team, email, "complaint", feedback_type)
 
       subscribers_for(team, recipient["emailAddress"], message_id).each do |subscriber|
         complained_at = (replay && subscriber.complained_at) || Time.current
@@ -306,6 +306,12 @@ class Webhooks::Ses::SnsController < ApplicationController
         Rails.logger.info("[SNS:complaint] team=#{team.id} email=#{email} unsubscribed (complaint)")
       end
     end
+  end
+
+  def suppress_recipient(team, email, reason, source)
+    return unless URI::MailTo::EMAIL_REGEXP.match?(email.strip)
+
+    Suppression.suppress(team: team, email: email, reason: reason, source: source)
   end
 
   # Delivery events confirm SES handed the message off to the receiving MTA.

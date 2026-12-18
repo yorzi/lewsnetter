@@ -677,6 +677,31 @@ class Webhooks::Ses::SnsControllerTest < ActionDispatch::IntegrationTest
     post_sns("Type" => "Notification", "TopicArn" => @bounce_topic, "Message" => message.to_json)
   end
 
+  test "a permanent bounce still unsubscribes recipients whose addresses cannot be suppressed" do
+    recipient = @team.subscribers.create!(email: "josé@example.com", external_id: "v2", subscribed: true)
+    post_event(eventType: "Bounce", bounce: {bounceType: "Permanent",
+                                             bouncedRecipients: [{emailAddress: recipient.email}, {emailAddress: @subscriber.email}]})
+
+    [recipient, @subscriber].each do |subscriber|
+      assert_not subscriber.reload.subscribed
+      assert_not_nil subscriber.bounced_at
+    end
+    assert_equal [@subscriber.email], @team.suppressions.pluck(:email)
+  end
+
+  test "a complaint still processes later recipients after an invalid address" do
+    recipient = @team.subscribers.create!(email: "user@sub_domain.com", external_id: "v2", subscribed: true)
+    post_event(eventType: "Complaint", complaint: {
+      complainedRecipients: [{emailAddress: recipient.email}, {emailAddress: @subscriber.email}]
+    })
+
+    [recipient, @subscriber].each do |subscriber|
+      assert_not subscriber.reload.subscribed
+      assert_not_nil subscriber.complained_at
+    end
+    assert_equal [@subscriber.email], @team.suppressions.pluck(:email)
+  end
+
   # Rows from before emails were lowercased still hold the case they were typed in.
   test "a bounce, complaint or reject finds a subscriber stored with capitals" do
     {
